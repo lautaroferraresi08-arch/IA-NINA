@@ -158,17 +158,47 @@ def armar_consulta(mensaje):
         return mensaje
 
 
+def buscar_tavily(consulta):
+    """Opción con clave propia (plan gratis en tavily.com): si existe la variable TAVILY_API_KEY."""
+    clave = os.environ.get("TAVILY_API_KEY")
+    if not clave:
+        return []
+    import json
+    import urllib.request
+    pedido = urllib.request.Request(
+        "https://api.tavily.com/search",
+        data=json.dumps({"query": consulta, "max_results": 6, "search_depth": "basic"}).encode(),
+        headers={"Content-Type": "application/json", "Authorization": "Bearer " + clave})
+    with urllib.request.urlopen(pedido, timeout=15) as r:
+        datos = json.loads(r.read().decode())
+    return [{"title": x.get("title", ""), "body": (x.get("content") or "")[:300], "href": x.get("url", "")}
+            for x in datos.get("results", [])]
+
+
 def buscar_alternativa(mensaje):
-    """Plan B gratis si Google no da cupo: busca en DuckDuckGo (librería 'ddgs'). Devuelve texto o ''."""
+    """Plan B si Google no da cupo. Prueba Tavily (si hay clave) y después varios motores gratis (ddgs)."""
     consulta = armar_consulta(mensaje)
     print("Consulta alternativa:", consulta)
+    resultados = []
     try:
-        from ddgs import DDGS
-        resultados = DDGS().text(consulta, max_results=6)
+        resultados = buscar_tavily(consulta)
     except Exception as error:
-        print("Búsqueda alternativa falló:", error)
-        return ""
-    lineas = [f"- {r.get('title','')}: {r.get('body','')} ({r.get('href','')})" for r in resultados or []]
+        print("Tavily falló:", error)
+    if not resultados:
+        try:
+            from ddgs import DDGS
+            for motor in ("duckduckgo", "bing", "brave", "yahoo", "auto"):
+                try:
+                    resultados = DDGS().text(consulta, region="wt-wt", max_results=6, backend=motor) or []
+                except Exception as error:
+                    print("Motor", motor, "falló:", error)
+                    resultados = []
+                if resultados:
+                    print("Resultados con el motor:", motor)
+                    break
+        except Exception as error:
+            print("Búsqueda alternativa falló:", error)
+    lineas = [f"- {r.get('title','')}: {r.get('body','')} ({r.get('href','')})" for r in resultados]
     return "\n".join(lineas)
 
 
