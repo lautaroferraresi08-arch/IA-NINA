@@ -1,6 +1,6 @@
 // Service worker mínimo: guarda la "cáscara" de la página para que cargue rápido.
 // El chat (/api/...) siempre va a internet, nunca se guarda.
-const CACHE = "nina-v1";
+const CACHE = "nina-v2";
 const ARCHIVOS = ["/", "/static/estilos.css", "/static/chat.js", "/static/icono-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -13,7 +13,7 @@ self.addEventListener("activate", (e) => {
 });
 self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
+  if (e.request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   // Primero internet; si no hay conexión, lo guardado.
   e.respondWith(fetch(e.request).then((r) => {
     const copia = r.clone();

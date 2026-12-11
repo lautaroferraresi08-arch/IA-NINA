@@ -105,3 +105,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) { .pensando span { animation: none; opacity: .7; } .mic.escuchando { animation: none; } }
 .msg a { color: var(--burbuja-yo); }
+
+/* Mapa dentro del chat */
+.mapa-caja { margin-top: 10px; }
+.mapa { height: 260px; border-radius: 10px; overflow: hidden; border: 1px solid var(--borde); }
+.boton-mapa { display: inline-block; margin-top: 8px; padding: 8px 14px; border-radius: 20px;
+  background: var(--burbuja-yo); color: var(--texto-yo) !important; font-weight: 700; font-size: .88rem; text-decoration: none; }
+.leaflet-container { background: #dde3ea; }

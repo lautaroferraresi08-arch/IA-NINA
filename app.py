@@ -8,8 +8,12 @@
 # Para ejecutarlo:   python app.py   y abrir http://127.0.0.1:5000
 # ==========================================================
 
+import json
 import os
+import re
 import time
+import urllib.parse
+import urllib.request
 from collections import OrderedDict
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -202,6 +206,90 @@ def buscar_alternativa(mensaje):
     return "\n".join(lineas)
 
 
+ZONA_POR_DEFECTO = "Mar del Plata, Argentina"     # si la persona no dice dónde, buscamos acá
+PIDE_LUGAR = re.compile(r"\b(cerca|cerquita|cercan[oa]s?|d[oó]nde (hay|queda|quedan|puedo|consigo|compro)|mapa|ubicaci[oó]n|c[oó]mo llego|direcci[oó]n)\b", re.I)
+TAG_OSM = re.compile(r"^[a-z_]+=[a-z_]+$")
+geocodigos = {}
+USER_AGENT = "Nina-IA-Demo/1.0 (proyecto estudiantil)"
+
+
+def pedir_json(url, datos=None, timeout=15):
+    pedido = urllib.request.Request(url, data=datos, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(pedido, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def entender_lugar(mensaje):
+    """Le pide a Gemini que diga si el mensaje busca lugares físicos y de qué tipo. Devuelve dict o None."""
+    try:
+        r = cliente.models.generate_content(model=MODELO, contents=(
+            "Si el mensaje pide encontrar lugares físicos (comercios, servicios o sitios para visitar) en una zona, "
+            'respondé SOLO un JSON como {"es_lugar":true,"tipo":"supermercados","osm":"shop=supermarket",'
+            '"zona":"barrio San Carlos, Mar del Plata, Argentina"}. "osm" es UN solo tag de OpenStreetMap con formato '
+            "clave=valor (ej: amenity=pharmacy, amenity=restaurant, amenity=cafe, shop=supermarket, shop=bakery, "
+            "amenity=bank, amenity=hospital, tourism=museum, leisure=park, amenity=fuel). "
+            'Si no pide lugares, respondé {"es_lugar":false}. Si no menciona zona, usá "' + ZONA_POR_DEFECTO + '".\n\n'
+            "Mensaje: " + mensaje))
+        m = re.search(r"\{.*\}", r.text or "", re.S)
+        datos = json.loads(m.group(0)) if m else {}
+    except Exception as error:
+        print("No pude entender el lugar:", error)
+        return None
+    if not datos.get("es_lugar"):
+        return None
+    osm = str(datos.get("osm", "")).strip().lower()
+    if not TAG_OSM.match(osm):
+        osm = ""
+    return {"tipo": str(datos.get("tipo", "lugares"))[:60], "osm": osm,
+            "zona": str(datos.get("zona") or ZONA_POR_DEFECTO)[:120]}
+
+
+def geocodificar(zona):
+    if zona in geocodigos:
+        return geocodigos[zona]
+    r = pedir_json("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + urllib.parse.quote(zona))
+    centro = (float(r[0]["lat"]), float(r[0]["lon"])) if r else None
+    geocodigos[zona] = centro
+    return centro
+
+
+def lugares_cercanos(osm, centro, radio=2000):
+    clave, valor = osm.split("=")
+    lat, lon = centro
+    consulta = (f"[out:json][timeout:15];(node[{clave}={valor}](around:{radio},{lat},{lon});"
+                f"way[{clave}={valor}](around:{radio},{lat},{lon}););out center 40;")
+    r = pedir_json("https://overpass-api.de/api/interpreter", ("data=" + urllib.parse.quote(consulta)).encode(), 25)
+    lugares, vistos = [], set()
+    for e in r.get("elements", []):
+        nombre = (e.get("tags") or {}).get("name")
+        c = e if "lat" in e else e.get("center")
+        if not nombre or not c or nombre in vistos:
+            continue
+        vistos.add(nombre)
+        lugares.append({"nombre": nombre[:80], "lat": c["lat"], "lon": c["lon"]})
+    return lugares[:15]
+
+
+def armar_mapa(mensaje):
+    """Si el mensaje busca lugares, devuelve {tipo, zona, enlace, centro, lugares}; si no, None."""
+    if not PIDE_LUGAR.search(mensaje):
+        return None
+    info = entender_lugar(mensaje)
+    if not info:
+        return None
+    mapa = {"tipo": info["tipo"], "zona": info["zona"], "centro": None, "lugares": [],
+            "enlace": "https://www.google.com/maps/search/?api=1&query=" +
+                      urllib.parse.quote(f"{info['tipo']} {info['zona']}")}
+    try:
+        centro = geocodificar(info["zona"])
+        if centro and info["osm"]:
+            mapa["centro"] = list(centro)
+            mapa["lugares"] = lugares_cercanos(info["osm"], centro)
+    except Exception as error:
+        print("Mapa falló:", error)
+    return mapa
+
+
 def fuentes_de(respuesta):
     """Si Gemini buscó en Google, arma una lista de fuentes con links."""
     try:
@@ -289,6 +377,14 @@ def chat():
         return jsonify({"respuesta": "Hoy se alcanzó el límite de consultas. Probá mañana."}), 429
 
     quiere_buscar = bool(datos.get("busqueda"))
+    mapa = armar_mapa(mensaje)
+    texto_modelo = mensaje
+    if mapa and mapa["lugares"]:
+        quiere_buscar = False        # ya tenemos datos de lugares reales: no hace falta buscar en la web
+        lista = "\n".join("- " + l["nombre"] for l in mapa["lugares"])
+        texto_modelo = ("(Datos de OpenStreetMap: " + mapa["tipo"] + " cerca de " + mapa["zona"] + ":\n" + lista +
+                        "\nEl mapa con estos puntos se muestra debajo de tu respuesta. Nombrá algunos de esta lista, "
+                        "sin inventar direcciones ni horarios, y aclará que pueden faltar lugares.)\n\n" + mensaje)
     aviso = ""
     sin_busqueda = False
     buscar = False
@@ -304,7 +400,7 @@ def chat():
         try:
             if quiere_buscar and not buscar:
                 raise RuntimeError("sin cupo de Google")
-            respuesta = enviar(chat_actual, mensaje, config_mensaje(buscar), reintentar=False)
+            respuesta = enviar(chat_actual, texto_modelo, config_mensaje(buscar), reintentar=False)
             if buscar:
                 fuentes = fuentes_de(respuesta)
         except Exception as error:
@@ -326,7 +422,7 @@ def chat():
                 aviso = "\n\n*(No pude buscar en internet esta vez; los datos pueden estar desactualizados.)*"
             respuesta = enviar(chat_actual, pregunta, config_mensaje(False))
         return jsonify({"respuesta": (respuesta.text or "No tengo una respuesta para eso.") + fuentes + aviso,
-                        "sin_busqueda": sin_busqueda})
+                        "sin_busqueda": sin_busqueda, "mapa": mapa})
     except Exception as error:
         print("Error con Gemini:", error)    # el detalle queda en la ventana de cmd, no en la página
         return jsonify({"respuesta": "No pude responder en este momento. Probá de nuevo en un rato."}), 503

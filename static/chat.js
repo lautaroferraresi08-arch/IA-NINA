@@ -161,6 +161,38 @@ function bienvenida() {
   d.appendChild(cont);
 }
 
+// ----- Mapa: botón de Google Maps + mapa propio (Leaflet / OpenStreetMap) -----
+function dibujarMapa(burbuja, mapa) {
+  if (!mapa) { return; }
+  var caja = document.createElement("div");
+  caja.className = "mapa-caja";
+  if (mapa.lugares && mapa.lugares.length && window.L) {
+    var div = document.createElement("div");
+    div.className = "mapa";
+    caja.appendChild(div);
+    burbuja.appendChild(caja);
+    var m = L.map(div).setView(mapa.centro, 15);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(m);
+    var puntos = [];
+    mapa.lugares.forEach(function (l) {
+      var pop = document.createElement("span"); pop.textContent = l.nombre;
+      L.marker([l.lat, l.lon]).addTo(m).bindPopup(pop);
+      puntos.push([l.lat, l.lon]);
+    });
+    if (puntos.length > 1) { m.fitBounds(puntos, { padding: [20, 20] }); }
+    setTimeout(function () { m.invalidateSize(); }, 200);
+  } else {
+    burbuja.appendChild(caja);
+  }
+  var a = document.createElement("a");
+  a.className = "boton-mapa";
+  a.href = mapa.enlace; a.target = "_blank"; a.rel = "noopener noreferrer";
+  a.textContent = "Ver en Google Maps";
+  caja.appendChild(a);
+  mensajes.scrollTop = mensajes.scrollHeight;
+}
+
 // ----- Mandar un mensaje al servidor -----
 function enviarMensaje(m) {
   m = m.trim();
@@ -185,6 +217,7 @@ function enviarMensaje(m) {
       pensando.classList.remove("pensando");
       pensando.innerHTML = aHtml(datos.respuesta || "No pude responder.");
       hablar(datos.respuesta || "");
+      try { dibujarMapa(pensando, datos.mapa); } catch (e) { console.log(e); }
     })
     .catch(function () {
       pensando.classList.remove("pensando");
