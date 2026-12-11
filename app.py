@@ -246,10 +246,25 @@ def entender_lugar(mensaje):
 
 
 def geocodificar(zona):
+    """Ubica la zona en el mapa. Si el barrio no aparece, prueba versiones más simples (sin 'barrio', solo la ciudad)."""
     if zona in geocodigos:
         return geocodigos[zona]
-    r = pedir_json("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + urllib.parse.quote(zona))
-    centro = (float(r[0]["lat"]), float(r[0]["lon"])) if r else None
+    sin_palabra = re.sub(r"\b(barrio|zona|el|la)\b", " ", zona, flags=re.I)
+    sin_palabra = re.sub(r"\s+", " ", sin_palabra).strip()
+    partes = [p.strip() for p in zona.split(",")]
+    candidatos = [zona, sin_palabra, ", ".join(partes[-2:]) if len(partes) > 2 else ""]
+    centro = None
+    for i, c in enumerate(dict.fromkeys(x for x in candidatos if x)):
+        try:
+            r = pedir_json("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + urllib.parse.quote(c))
+        except Exception as error:
+            print("Geocodificación falló para", repr(c), ":", error)
+            continue
+        print("Geocodificación de", repr(c), "->", (r[0]["lat"], r[0]["lon"]) if r else "sin resultados")
+        if r:
+            centro = (float(r[0]["lat"]), float(r[0]["lon"]))
+            break
+        time.sleep(1.1)        # Nominatim pide máximo 1 consulta por segundo
     geocodigos[zona] = centro
     return centro
 
@@ -268,6 +283,7 @@ def lugares_cercanos(osm, centro, radio=2000):
             continue
         vistos.add(nombre)
         lugares.append({"nombre": nombre[:80], "lat": c["lat"], "lon": c["lon"]})
+    print("Overpass devolvió", len(r.get("elements", [])), "elementos;", len(lugares), "con nombre")
     return lugares[:15]
 
 
