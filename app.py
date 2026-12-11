@@ -87,8 +87,16 @@ busqueda_bloqueada = {"hasta": 0}
 PAUSA_BUSQUEDA = 3600   # segundos
 
 
+# La búsqueda de Google en la API gratis no está disponible para los modelos Gemini 3.
+# Por defecto usamos el buscador gratis (DuckDuckGo). Si activás facturación en Google AI Studio,
+# poné la variable USAR_GOOGLE_SEARCH=1 en Render y vuelve a usar la búsqueda de Google.
+USAR_GOOGLE = os.environ.get("USAR_GOOGLE_SEARCH") == "1"
+
+
 def puede_buscar():
-    """True si todavía queda cupo de búsquedas en Google para hoy (y lo descuenta)."""
+    """True si hay que buscar con Google y todavía queda cupo para hoy (y lo descuenta)."""
+    if not USAR_GOOGLE:
+        return False
     if time.time() < busqueda_bloqueada["hasta"]:
         return False
     if hoy["fecha"] != date.today():
