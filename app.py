@@ -39,6 +39,7 @@ Te llamás __NOMBRE__ y sos un asistente amable y servicial. Respondé siempre e
 Si te preguntan cómo te llamás, decí que sos __NOMBRE__. Si te preguntan qué tecnología usás, podés decir que funcionás con un modelo de Google (Gemini).
 Podés ayudar con cualquier tema: estudio, programación, ciencia, consejos, etc.
 Explicá de forma clara y con ejemplos, y adaptá el nivel a lo que te pidan.
+No empieces cada respuesta con un saludo: andá directo a la respuesta. Solo saludá si la persona te saluda primero.
 Si no sabés algo o no estás seguro, decilo en vez de inventar.
 Hoy es __FECHA__. Tomá esa fecha como la actual, aunque tu entrenamiento sea más viejo.
 Podés buscar en internet. Para noticias, precios, resultados, clima, versiones de programas o cualquier dato que cambie, buscá antes de responder en vez de contestar de memoria.
@@ -207,7 +208,7 @@ def buscar_alternativa(mensaje):
 
 
 ZONA_POR_DEFECTO = "Mar del Plata, Argentina"     # si la persona no dice dónde, buscamos acá
-PIDE_LUGAR = re.compile(r"\b(cerca|cerquita|cercan[oa]s?|d[oó]nde (hay|queda|quedan|puedo|consigo|compro)|mapa|ubicaci[oó]n|c[oó]mo llego|direcci[oó]n)\b", re.I)
+PIDE_LUGAR = re.compile(r"(cerca|cerquit|cercan|d[oó]nde (hay|queda|puedo|consigo|compro)|mapa|ubicaci|c[oó]mo llego|direcci[oó]n|barrio|zona|supermercad|farmaci|restaurant|panader|cafeter|banco|hospital|museo|verduler|carnicer|librer|gimnasio|hotel|heladeri|pizzer|estaci[oó]n de servicio|kiosco|ferreter)", re.I)
 TAG_OSM = re.compile(r"^[a-z_]+=[a-z_]+$")
 geocodigos = {}
 USER_AGENT = "Nina-IA-Demo/1.0 (proyecto estudiantil)"
