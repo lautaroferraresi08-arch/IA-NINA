@@ -135,11 +135,28 @@ def config_mensaje(buscar):
     )
 
 
-def buscar_alternativa(consulta):
+def armar_consulta(mensaje):
+    """Convierte lo que escribió la persona en una consulta corta de buscador (si falla, usa el mensaje tal cual)."""
+    try:
+        r = cliente.models.generate_content(
+            model=MODELO,
+            contents=("Convertí este mensaje en una consulta de búsqueda web corta (3 a 8 palabras), en español, "
+                      "con el lugar o los nombres propios que mencione. Respondé SOLO la consulta, sin comillas.\n\n"
+                      "Mensaje: " + mensaje))
+        q = (r.text or "").strip().strip('"').splitlines()[0][:120]
+        return q or mensaje
+    except Exception as error:
+        print("No pude armar la consulta:", error)
+        return mensaje
+
+
+def buscar_alternativa(mensaje):
     """Plan B gratis si Google no da cupo: busca en DuckDuckGo (librería 'ddgs'). Devuelve texto o ''."""
+    consulta = armar_consulta(mensaje)
+    print("Consulta alternativa:", consulta)
     try:
         from ddgs import DDGS
-        resultados = DDGS().text(consulta, region="ar-es", max_results=5)
+        resultados = DDGS().text(consulta, max_results=6)
     except Exception as error:
         print("Búsqueda alternativa falló:", error)
         return ""
@@ -263,7 +280,7 @@ def chat():
             extra = buscar_alternativa(mensaje)
             if extra:
                 pregunta = ("RESULTADOS DE BÚSQUEDA (web, de hoy):\n" + extra +
-                            "\n\nUsá estos resultados para responder y mencioná la fuente.\n\nPregunta: " + mensaje)
+                            "\n\nUsá solo los resultados que sean relevantes para la pregunta; si ninguno lo es, decilo y no inventes.\n\nPregunta: " + mensaje)
                 aviso = "\n\n*(Busqué con un buscador alternativo.)*"
             else:
                 pregunta = ("(Nota interna: para esta pregunta NO pudiste buscar en internet. No digas que buscaste. "
