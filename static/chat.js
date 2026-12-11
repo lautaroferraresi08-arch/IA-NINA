@@ -24,13 +24,13 @@ var botonWeb = document.getElementById("op-web");
 var botonMic = document.getElementById("mic");
 var vozActiva = false, webActiva = false;
 
-function leerOpcion(k) { try { return localStorage.getItem(k) === "1"; } catch (e) { return false; } }
+function leerOpcion(k, porDefecto) { try { var v = localStorage.getItem(k); return v === null ? !!porDefecto : v === "1"; } catch (e) { return !!porDefecto; } }
 function guardarOpcion(k, v) { try { localStorage.setItem(k, v ? "1" : "0"); } catch (e) {} }
 function pintarOpciones() {
   botonVoz.setAttribute("aria-pressed", vozActiva);
   botonWeb.setAttribute("aria-pressed", webActiva);
 }
-vozActiva = leerOpcion("nina_voz"); webActiva = leerOpcion("nina_web"); pintarOpciones();
+vozActiva = leerOpcion("nina_voz"); webActiva = leerOpcion("nina_web", true); pintarOpciones();
 
 // ----- Voz: que la IA lea en voz alta -----
 var haySintesis = "speechSynthesis" in window;
@@ -109,6 +109,7 @@ function aHtml(origen) {
 
   // 2) Código en línea y negritas
   t = t.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   t = t.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   t = t.replace(/\*([^\s*][^*\n]*?)\*/g, "<em>$1</em>");   // *cursiva* (no confunde las viñetas "* ")
 
@@ -184,11 +185,6 @@ function enviarMensaje(m) {
       pensando.classList.remove("pensando");
       pensando.innerHTML = aHtml(datos.respuesta || "No pude responder.");
       hablar(datos.respuesta || "");
-      if (datos.sin_busqueda) {                 // Google dijo que no hay cupo: apagamos el botón un rato
-        webActiva = false; guardarOpcion("nina_web", false); pintarOpciones();
-        botonWeb.title = "La búsqueda no está disponible por ahora (sin cupo)";
-        botonWeb.style.opacity = ".5";
-      }
     })
     .catch(function () {
       pensando.classList.remove("pensando");

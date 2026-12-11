@@ -11,7 +11,8 @@
 import os
 import time
 from collections import OrderedDict
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from flask import Flask, jsonify, request, send_from_directory
 from google import genai
@@ -35,9 +36,11 @@ Si te preguntan cómo te llamás, decí que sos __NOMBRE__. Si te preguntan qué
 Podés ayudar con cualquier tema: estudio, programación, ciencia, consejos, etc.
 Explicá de forma clara y con ejemplos, y adaptá el nivel a lo que te pidan.
 Si no sabés algo o no estás seguro, decilo en vez de inventar.
-Normalmente no tenés acceso a internet: si te preguntan por noticias o datos de hoy, avisá que podrías estar desactualizado. Si en un mensaje recibís resultados de búsqueda de Google, usalos y aclará que vienen de la web. Si no los recibiste, NUNCA digas que buscaste en internet ni que los datos son de la web.
-
-Si entendiste, respondé solamente: Listo.
+Hoy es __FECHA__. Tomá esa fecha como la actual, aunque tu entrenamiento sea más viejo.
+Podés buscar en internet. Para noticias, precios, resultados, clima, versiones de programas o cualquier dato que cambie, buscá antes de responder en vez de contestar de memoria.
+Cuando uses información de la web, decilo y priorizá lo más reciente.
+Si en el mensaje aparece una sección "RESULTADOS DE BÚSQUEDA", usala como fuente y mencioná de dónde sale.
+Si una nota dice que no pudiste buscar, avisá que los datos pueden estar desactualizados y no digas que buscaste.
 """.replace("__NOMBRE__", NOMBRE_IA)
 
 # ---------- Arranque ----------
@@ -110,6 +113,56 @@ def pasa_el_limite(ip):
     return False
 
 
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+         "septiembre", "octubre", "noviembre", "diciembre"]
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def fecha_de_hoy():
+    """Fecha actual en Argentina, en palabras (se la damos a la IA en cada mensaje)."""
+    try:
+        d = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires"))
+    except Exception:
+        d = datetime.now()
+    return f"{DIAS[d.weekday()]} {d.day} de {MESES[d.month - 1]} de {d.year}"
+
+
+def config_mensaje(buscar):
+    """Instrucciones (con la fecha de hoy) y, si corresponde, búsqueda de Google, para UN mensaje."""
+    return types.GenerateContentConfig(
+        system_instruction=INSTRUCCIONES.replace("__FECHA__", fecha_de_hoy()),
+        tools=[types.Tool(google_search=types.GoogleSearch())] if buscar else None,
+    )
+
+
+def buscar_alternativa(consulta):
+    """Plan B gratis si Google no da cupo: busca en DuckDuckGo (librería 'ddgs'). Devuelve texto o ''."""
+    try:
+        from ddgs import DDGS
+        resultados = DDGS().text(consulta, region="ar-es", max_results=5)
+    except Exception as error:
+        print("Búsqueda alternativa falló:", error)
+        return ""
+    lineas = [f"- {r.get('title','')}: {r.get('body','')} ({r.get('href','')})" for r in resultados or []]
+    return "\n".join(lineas)
+
+
+def fuentes_de(respuesta):
+    """Si Gemini buscó en Google, arma una lista de fuentes con links."""
+    try:
+        trozos = respuesta.candidates[0].grounding_metadata.grounding_chunks or []
+    except Exception:
+        return ""
+    vistos, lineas = set(), []
+    for t in trozos:
+        web = getattr(t, "web", None)
+        if web and web.uri and web.uri not in vistos:
+            vistos.add(web.uri)
+            titulo = (web.title or "fuente").replace("[", "(").replace("]", ")")
+            lineas.append(f"- [{titulo}]({web.uri})")
+    return ("\n\n**Fuentes:**\n" + "\n".join(lineas[:5])) if lineas else ""
+
+
 def enviar(chat, texto, config=None, reintentar=True):
     """Manda un mensaje a Gemini. Si está saturado (503) o limitado (429), reintenta hasta 3 veces.
     'config' sirve para activar la búsqueda en Google solo en este mensaje."""
@@ -135,8 +188,7 @@ def obtener_chat(id_charla):
         charlas.move_to_end(id_charla)      # la marcamos como "usada hace poco"
         return charlas[id_charla]
 
-    chat = cliente.chats.create(model=MODELO)
-    enviar(chat, INSTRUCCIONES)             # primer mensaje oculto: cómo tiene que comportarse
+    chat = cliente.chats.create(model=MODELO)   # las instrucciones van en cada mensaje (con la fecha de hoy)
     charlas[id_charla] = chat
     while len(charlas) > MAX_CHARLAS:       # si hay demasiadas, borramos la más vieja
         charlas.popitem(last=False)
@@ -184,31 +236,41 @@ def chat():
     quiere_buscar = bool(datos.get("busqueda"))
     aviso = ""
     sin_busqueda = False
-    config = None
+    buscar = False
     if quiere_buscar:
         if puede_buscar():
-            config = types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())])
+            buscar = True
         else:
-            sin_busqueda = True
-            aviso = "\n\n*(Ahora no hay cupo de búsqueda en internet; respondí sin buscar.)*"
+            sin_busqueda = True      # Google no da cupo: usamos el plan B directamente
 
     try:
         chat_actual = obtener_chat(id_charla)
+        fuentes = ""
         try:
-            respuesta = enviar(chat_actual, mensaje, config, reintentar=False)
+            if quiere_buscar and not buscar:
+                raise RuntimeError("sin cupo de Google")
+            respuesta = enviar(chat_actual, mensaje, config_mensaje(buscar), reintentar=False)
+            if buscar:
+                fuentes = fuentes_de(respuesta)
         except Exception as error:
-            # Si falló justo por la búsqueda (por ejemplo el modelo no la soporta), probamos sin ella.
-            if config is None:
+            if not quiere_buscar:
                 raise
-            print("La búsqueda falló, reintento sin buscar:", error)
+            # Google falló o no dio cupo: probamos con el plan B (DuckDuckGo) y, si no, sin buscar.
+            print("La búsqueda de Google falló:", error)
             if "429" in str(error):
                 busqueda_bloqueada["hasta"] = time.time() + PAUSA_BUSQUEDA
                 sin_busqueda = True
-            aviso = "\n\n*(No pude buscar en internet esta vez; respondí sin buscar.)*"
-            nota = ("(Nota interna: para esta pregunta NO pudiste buscar en internet. No digas que buscaste "
-                    "ni que los datos vienen de la web. Si piden datos actuales, avisá que pueden estar desactualizados.)\n\n")
-            respuesta = enviar(chat_actual, nota + mensaje)
-        return jsonify({"respuesta": (respuesta.text or "No tengo una respuesta para eso.") + aviso,
+            extra = buscar_alternativa(mensaje)
+            if extra:
+                pregunta = ("RESULTADOS DE BÚSQUEDA (web, de hoy):\n" + extra +
+                            "\n\nUsá estos resultados para responder y mencioná la fuente.\n\nPregunta: " + mensaje)
+                aviso = "\n\n*(Busqué con un buscador alternativo.)*"
+            else:
+                pregunta = ("(Nota interna: para esta pregunta NO pudiste buscar en internet. No digas que buscaste. "
+                            "Si piden datos actuales, avisá que pueden estar desactualizados.)\n\n" + mensaje)
+                aviso = "\n\n*(No pude buscar en internet esta vez; los datos pueden estar desactualizados.)*"
+            respuesta = enviar(chat_actual, pregunta, config_mensaje(False))
+        return jsonify({"respuesta": (respuesta.text or "No tengo una respuesta para eso.") + fuentes + aviso,
                         "sin_busqueda": sin_busqueda})
     except Exception as error:
         print("Error con Gemini:", error)    # el detalle queda en la ventana de cmd, no en la página

@@ -104,3 +104,4 @@ body {
 .aviso { text-align: center; color: var(--suave); font-size: .75rem; padding: 4px 16px 10px; }
 
 @media (prefers-reduced-motion: reduce) { .pensando span { animation: none; opacity: .7; } .mic.escuchando { animation: none; } }
+.msg a { color: var(--burbuja-yo); }
