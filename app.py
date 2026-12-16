@@ -11,6 +11,7 @@
 import json
 import os
 import re
+import socket
 import time
 import urllib.parse
 import urllib.request
@@ -214,6 +215,23 @@ geocodigos = {}
 USER_AGENT = "Nina-IA-Demo/1.0 (proyecto estudiantil)"
 
 
+_getaddrinfo = socket.getaddrinfo
+
+
+def _ipv4_primero(*args, **kwargs):
+    """En algunos servidores gratis IPv6 no sale a internet: probamos siempre IPv4 primero."""
+    return sorted(_getaddrinfo(*args, **kwargs), key=lambda x: x[0] != socket.AF_INET)
+
+
+socket.getaddrinfo = _ipv4_primero
+
+SERVIDORES_OVERPASS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+
+
 def pedir_json(url, datos=None, timeout=15):
     pedido = urllib.request.Request(url, data=datos, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(pedido, timeout=timeout) as r:
@@ -274,7 +292,16 @@ def lugares_cercanos(osm, centro, radio=2000):
     lat, lon = centro
     consulta = (f"[out:json][timeout:15];(node[{clave}={valor}](around:{radio},{lat},{lon});"
                 f"way[{clave}={valor}](around:{radio},{lat},{lon}););out center 40;")
-    r = pedir_json("https://overpass-api.de/api/interpreter", ("data=" + urllib.parse.quote(consulta)).encode(), 25)
+    r, ultimo = None, None
+    for servidor in SERVIDORES_OVERPASS:
+        try:
+            r = pedir_json(servidor, ("data=" + urllib.parse.quote(consulta)).encode(), 25)
+            break
+        except Exception as error:
+            print("Overpass falló en", servidor, ":", error)
+            ultimo = error
+    if r is None:
+        raise ultimo
     lugares, vistos = [], set()
     for e in r.get("elements", []):
         nombre = (e.get("tags") or {}).get("name")
