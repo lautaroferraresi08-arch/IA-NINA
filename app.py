@@ -235,7 +235,11 @@ SERVIDORES_OVERPASS = [
 def pedir_json(url, datos=None, timeout=15):
     pedido = urllib.request.Request(url, data=datos, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(pedido, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+        texto = r.read().decode("utf-8", "replace")
+    try:
+        return json.loads(texto)
+    except ValueError:
+        raise ValueError("la respuesta no era JSON: " + repr(texto[:200]))
 
 
 def entender_lugar(mensaje):
@@ -294,12 +298,18 @@ def lugares_cercanos(osm, centro, radio=2000):
                 f"way[{clave}={valor}](around:{radio},{lat},{lon}););out center 40;")
     r, ultimo = None, None
     for servidor in SERVIDORES_OVERPASS:
-        try:
-            r = pedir_json(servidor, ("data=" + urllib.parse.quote(consulta)).encode(), 25)
+        for metodo in ("POST", "GET"):
+            try:
+                if metodo == "POST":
+                    r = pedir_json(servidor, ("data=" + urllib.parse.quote(consulta)).encode(), 25)
+                else:
+                    r = pedir_json(servidor + "?data=" + urllib.parse.quote(consulta), None, 25)
+                break
+            except Exception as error:
+                print("Overpass falló en", servidor, metodo, ":", error)
+                ultimo = error
+        if r is not None:
             break
-        except Exception as error:
-            print("Overpass falló en", servidor, ":", error)
-            ultimo = error
     if r is None:
         raise ultimo
     lugares, vistos = [], set()
