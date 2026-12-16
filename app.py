@@ -239,7 +239,8 @@ def pedir_json(url, datos=None, timeout=15):
     try:
         return json.loads(texto)
     except ValueError:
-        raise ValueError("la respuesta no era JSON: " + repr(texto[:200]))
+        limpio = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", texto)).strip()
+        raise ValueError("la respuesta no era JSON: " + repr(limpio[:200]))
 
 
 def entender_lugar(mensaje):
@@ -324,6 +325,25 @@ def lugares_cercanos(osm, centro, radio=2000):
     return lugares[:15]
 
 
+def lugares_por_nominatim(osm, centro, delta=0.02):
+    """Plan B sin Overpass: Nominatim también busca comercios (por tipo) dentro de un cuadrado alrededor del centro."""
+    tipo = osm.split("=")[1].replace("_", " ")
+    lat, lon = centro
+    caja = f"{lon - delta},{lat + delta},{lon + delta},{lat - delta}"
+    url = ("https://nominatim.openstreetmap.org/search?format=json&limit=20&bounded=1&viewbox=" + caja +
+           "&q=" + urllib.parse.quote(tipo))
+    r = pedir_json(url)
+    lugares, vistos = [], set()
+    for e in r:
+        nombre = (e.get("name") or e.get("display_name", "").split(",")[0]).strip()
+        if not nombre or nombre in vistos:
+            continue
+        vistos.add(nombre)
+        lugares.append({"nombre": nombre[:80], "lat": float(e["lat"]), "lon": float(e["lon"])})
+    print("Nominatim devolvió", len(r), "resultados;", len(lugares), "con nombre")
+    return lugares[:15]
+
+
 def armar_mapa(mensaje):
     """Si el mensaje busca lugares, devuelve {tipo, zona, enlace, centro, lugares}; si no, None."""
     if not PIDE_LUGAR.search(mensaje):
@@ -338,7 +358,12 @@ def armar_mapa(mensaje):
         centro = geocodificar(info["zona"])
         if centro and info["osm"]:
             mapa["centro"] = list(centro)
-            mapa["lugares"] = lugares_cercanos(info["osm"], centro)
+            try:
+                mapa["lugares"] = lugares_cercanos(info["osm"], centro)
+            except Exception as error:
+                print("Overpass no funcionó, uso Nominatim:", error)
+                time.sleep(1.1)
+                mapa["lugares"] = lugares_por_nominatim(info["osm"], centro)
     except Exception as error:
         print("Mapa falló:", error)
     return mapa
