@@ -462,8 +462,8 @@ def chat():
         quiere_buscar = False        # ya tenemos datos de lugares reales: no hace falta buscar en la web
         lista = "\n".join("- " + l["nombre"] for l in mapa["lugares"])
         texto_modelo = ("(Datos de OpenStreetMap: " + mapa["tipo"] + " cerca de " + mapa["zona"] + ":\n" + lista +
-                        "\nEl mapa con estos puntos se muestra debajo de tu respuesta. Nombrá algunos de esta lista, "
-                        "sin inventar direcciones ni horarios, y aclará que pueden faltar lugares.)\n\n" + mensaje)
+                        "\nEl mapa con estos puntos se muestra debajo de tu respuesta. Nombrá SOLO lugares de esta lista, "
+                        "sin agregar otros de tu memoria, sin inventar direcciones ni horarios, y aclará que pueden faltar lugares.)\n\n" + mensaje)
     aviso = ""
     sin_busqueda = False
     buscar = False
